@@ -1,5 +1,5 @@
 /* Storefront cache only. Never persist API responses, auth data or third-party photos. */
-const CACHE='sff-store-v14';
+const CACHE='sff-store-v15';
 const STATIC=['./','./index.html','./config.js','./manifest.webmanifest?v=9','./assets/aytroun-white-icon-192.png','./assets/aytroun-white-icon-512.png','./assets/aytroun-white-apple-180.png','./assets/aytroun-white-maskable-512.png','./assets/aytroun-grocery-hero.webp','./assets/categories/all.webp','./assets/categories/baby.webp','./assets/categories/bakery.webp','./assets/categories/dairy.webp','./assets/categories/drinks.webp','./assets/categories/frozen.webp','./assets/categories/fruit-veg.webp','./assets/categories/home-kitchen.webp','./assets/categories/meat-fish.webp','./assets/categories/other.webp','./assets/categories/pantry.webp','./assets/categories/personal-care.webp','./assets/categories/pets.webp','./assets/categories/sweets.webp'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
