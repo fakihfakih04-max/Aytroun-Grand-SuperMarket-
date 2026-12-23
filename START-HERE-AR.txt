@@ -1,42 +1,55 @@
-AYTROUN GRAND SUPERMARKET - SETUP
+AYTROUN GRAND SUPERMARKET — V3
+تصحيح دخول الإدارة + استيراد 9,199 منتج + Factory Reset
 
-الهدف الحالي: تشغيل لوحة Admin وتجربة إضافة منتج يدوي قبل استيراد SFF.
+أولاً: أصلح دخول الإدارة فوراً
+1. افتح المستودع الحالي على GitHub وخذ نسخة احتياطية.
+2. فك ضغط الملف. ارفع admin.html و catalog-admin.js و sw.js و index.html و config.js
+   إلى جذر المستودع (بنفس الأسماء تماماً؛ Replace للنسخ القديمة).
+3. حافظ على data/products.json الموجود مسبقاً. ارفع data/tawfeer-catalog.json
+   داخل data إذا لم يكن موجوداً، ولا تغير اسم مجلد data.
+4. احفظ assets كما هي، أو ارفع مجلد assets الموجود في الحزمة للحفاظ على الشعار.
+5. انتظر اكتمال GitHub Pages deployment وافتح الرابط مباشرة من Chrome:
+   https://fakihfakih04-max.github.io/Aytroun-Grand-SuperMarket-/admin.html?v=3
+   إذا بقيت الصفحة القديمة، افتح الرابط في تبويب Incognito.
+6. يجب أن يظهر Admin Login وCheck Server. استخدم كلمة سر Cloudflare الحالية.
+   إذا Check Server يعطي خطأ، تحقق من عنوان الـAPI في config.js.
+   إذا ظهر Invalid password، تحقق من ADMIN_PASSWORD في Worker secrets.
+   إذا ظهر Set ADMIN_PASSWORD and JWT_SECRET، تحقق من وجود الاسمين في Secrets.
+   لا تشارك كلمة السر أو JWT_SECRET في المحادثة أو GitHub.
 
-1) حدّث قاعدة D1 الموجودة مرة واحدة فقط:
-   افتح Cloudflare > D1 > aytroun-db > Console
-   انسخ محتوى Cloudflare/migrate-existing-d1.sql ونفّذه.
-   لا تعِد تشغيله إذا ظهرت رسالة أن الأعمدة موجودة مسبقاً.
+ثانياً: تفعيل الاستيراد السريع والمسح الكامل
+- استبدل cloudflare/worker.js في المشروع. ثم افتح Cloudflare > Workers & Pages >
+  aytroun-api > Edit code، استبدل كود Worker بالمحتوى الجديد واضغط Deploy.
+  إن كان Worker مربوطاً بـGitHub، يكفي نشر التحديث بالطريقة المعتادة.
+- لا تنشئ قاعدة بيانات جديدة، لا تنفّذ schema.sql من جديد، ولا تغير DB أو IMAGES
+  bindings أو ADMIN_PASSWORD وJWT_SECRET.
+- رفع Worker إلى GitHub Pages وحده لا ينشره على Cloudflare.
+- اختبر Login من الرابط في الخطوة الأولى. الصفحة تعمل أيضاً مع Worker القديم،
+  لكن الاستيراد على دفعات سريعة والمسح الكامل يحتاجان Worker الجديد.
 
-2) حدّث Worker:
-   Cloudflare > Workers & Pages > aytroun-api > Edit code
-   استبدل worker.js بمحتوى Cloudflare/worker.js ثم Deploy.
-   لا تحذف Bindings أو Secrets: DB, ADMIN_PASSWORD, JWT_SECRET.
-   لا حاجة إلى R2.
+ثالثاً: Factory Reset (اختياري، لا يتم أي مسح تلقائياً)
+- أوقف استقبال الطلبات وتعديل البيانات من أي جهاز آخر أثناء المسح.
+- Admin > Backup، اختر Products only (الأفضل قبل استيراد الكتالوغ)
+  أو Full store (لحذف المنتجات والطلبات ومناطق التوصيل وإعادة الإعدادات الافتراضية).
+- Prepare backup before reset > احفظ ملف JSON الخاص، فهو قد يحوي بيانات customers
+  وأرقام هواتفهم. لا ترفعه إلى مستودع GitHub العام.
+- أكد أنك حفظت النسخة، اكتب RESET CATALOG أو RESET STORE حسب الخيار،
+  وأعد إدخال كلمة سرّك ثم Factory Reset.
+- لا يمسح كلمات السر أو ملفات الصور R2 عمداً لتسهيل استرجاع النسخة.
+  لو تغيرت البيانات بين النسخ والمسح، يطلب البرنامج نسخة جديدة.
+- Restore Backup يسترجع سجلات المنتجات والإعدادات والمناطق والطلبات من النسخة المتوافقة.
 
-3) حدّث GitHub Pages:
-   ارفع واستبدل الملفات من جذر المشروع بهذه النسخة، ثم Commit changes.
-   تأكد أن index.html وadmin.html وconfig.js في جذر المستودع.
+رابعاً: الاستيراد
+- Admin > Catalog Import > Load Tawfeer Catalog: العدد 9,199.
+- اختر USD أو LBP (سعر الصرف الافتراضي 89,500)، ثم Import Products.
+- الاستيراد الحديث يرسل 40 منتجاً لكل دفعة عند عدم نسخ الصور.
+- اختر Update matching IDs للتحديث أو Skip matching IDs للاستكمال بعد التوقف.
+- روابط الصور محفوظة افتراضياً. خيار نسخ الصور إلى R2 أبطأ ويحتاج إلى توفر
+  المصدر ومساحة التخزين. لا نضمن تنزيل كل صورة.
+- 9,190 رابط صورة و9 منتجات بلا صورة. لا يوجد باركود في المصدر؛ TW-SC رمز ثابت.
+- البيانات لقطة 23/12/2026 من SoukCompare/Tawfeer، ليست تحديثاً حياً للأسعار.
+  راجع الأسعار والحقوق اللازمة لاستخدام الصور قبل النشر.
 
-4) افتح لوحة الإدارة:
-   https://fakihfakih04-max.github.io/Aytroun-Grand-SuperMarket-/admin.html
-   سجّل الدخول بكلمة ADMIN_PASSWORD التي خزنتها كـ Secret في Cloudflare.
-
-5) اختبر منتجاً يدوياً:
-   - Product ID: TEST-001
-   - Name: Test Product
-   - Category: Beverages
-   - Retail PC/PAC/BOX: أدخل أسعاراً تجريبية فقط
-   - Pieces per PAC/BOX: أدخل أرقاماً تجريبية
-   - Stock quantity: 5
-   - Availability: Available
-   - Description: Manual test item
-   - اختر صورة صغيرة ثم Save Product.
-   - افتح واجهة المتجر الرئيسية وتأكد من ظهور المنتج والصورة والوصف والأسعار وحالة Available.
-   - جرّب تعديل المنتج ثم حذفه بعد الاختبار.
-
-ملاحظات مهمة:
-- الكمية الفعلية ظاهرة في Admin فقط؛ لا تظهر للزبائن.
-- لا توجد أسعار تكلفة أو جملة في كتالوج الزبون.
-- صور المنتجات واللوغو مضغوطة ومخزنة داخل D1، لذلك لا تحتاج R2 أو بطاقة.
-- لا تربط هذا المشروع بقاعدة SFF مباشرة؛ الاستيراد سيكون من Backup/Export فقط.
-- لا تشغّل SQL migration أكثر من مرة.
+التحقق: اجتازت وظائف Worker اختبارات SQLite محلية لـ 9,199 منتج، تسجيل الدخول،
+المسح مع كلمة السر والنسخة، استعادة البيانات. واجهة الاستيراد اختبرت محلياً
+بمحاكاة API. لم يتم نشر الكود أو تنفيذ أي عملية على سيرفر المتجر الحقيقي.

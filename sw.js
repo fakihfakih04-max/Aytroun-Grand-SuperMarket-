@@ -1,5 +1,5 @@
 /* Storefront cache only. Never persist API responses, auth data or third-party photos. */
-const CACHE='sff-store-v2';
+const CACHE='sff-store-v3';
 const STATIC=['./','./index.html','./config.js','./manifest.webmanifest'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);

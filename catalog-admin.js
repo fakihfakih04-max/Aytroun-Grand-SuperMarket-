@@ -7,6 +7,9 @@
   const MAX_ROWS = 30000;
   const IMPORT_CONCURRENCY = 3;
   const RESET_CONCURRENCY = 3;
+  const BATCH_SIZE = 40;
+  async function capabilities(){try{return await api('/api/admin/session')}catch(e){if(e.status===404)return {bulk:false,reset:false,mirror:false};throw e}}
+  const phrase=()=>el('resetScope').value==='full'?'RESET STORE':'RESET CATALOG';
   let catalog=[], catalogDate='', catalogSource='', job=null, stop=false, prepared=null;
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const trim=v=>String(v??'').trim();
@@ -94,8 +97,8 @@
     finally{job=null;setBusy(false)}
   }
   function setBusy(b){
-    for(const id of ['loadCatalog','loadCatalogFile','startCatalogImport','prepareFactoryReset','restoreBackup','saveProduct','clearProduct','saveSettings','saveArea']){const e=el(id);if(e)e.disabled=b}
-    el('cancelCatalogImport').disabled=job!=='import';el('cancelFactoryReset').disabled=job!=='reset';
+    for(const id of ['loadCatalog','loadCatalogFile','startCatalogImport','prepareFactoryReset','restoreBackup','saveProduct','clearProduct','saveSettings','saveArea','resetScope','exportBackup']){const e=el(id);if(e)e.disabled=b}
+    el('cancelCatalogImport').disabled=job!=='import';el('cancelFactoryReset').disabled=job!=='reset'||Boolean(prepared?.backend);
     syncReset();
   }
   function setProgress(done,total,t){el('importBar').style.width=(total?Math.min(100,100*done/total):100)+'%';setText('catalogStatus',t);}
@@ -109,11 +112,16 @@
     const convertPrice=v=>v===null?null:(currency==='LBP'?Math.round(v*rate/1000)*1000:Math.round(v/rate*100)/100);
     return {...p,currency,pc:convertPrice(p.pc),pac:convertPrice(p.pac),box:convertPrice(p.box)};
   }
-  async function mirrorImage(p){
+  async function mirrorImage(p,caps){
     if(!p.image)return {p,status:'missing'};
     // Existing store assets do not need uploading again.
     if(p.image.startsWith(API+'/'))return {p,status:'copied'};
     try{
+      if(caps?.mirror && new URL(p.image).hostname==='suppystorage.blob.core.windows.net'){
+        const d=await api('/api/admin/catalog/mirror-image',{method:'POST',body:JSON.stringify({source:p.image})});
+        if(!d.url)throw Error('Image URL missing');
+        return {p:{...p,image:new URL(d.url,API+'/').href},status:'copied'};
+      }
       const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),12000);
       let response,blob;
       try{response=await fetch(p.image,{mode:'cors',credentials:'omit',cache:'no-store',signal:controller.signal});
@@ -139,6 +147,7 @@
     job='import';stop=false;setBusy(true);
     let processed=0,saved=0,skipped=0,copied=0,linked=0,missing=0,errors=[];
     try{
+      const caps=await capabilities();
       const current=(await api('/api/products')).products||[];
       const existing=new Map(current.map(p=>[String(p.id),p]));
       const existingCodes=new Map();
@@ -150,27 +159,34 @@
       });
       setProgress(0,queue.length,'Starting import…');
       const claimed=new Set();
-      for(let i=0;i<queue.length&&!stop;i+=IMPORT_CONCURRENCY){
-        const chunk=queue.slice(i,i+IMPORT_CONCURRENCY);
-        const results=await Promise.allSettled(chunk.map(async item=>{
+      const batchSize=caps.bulk?(copy?12:BATCH_SIZE):IMPORT_CONCURRENCY;
+      for(let i=0;i<queue.length&&!stop;i+=batchSize){
+        const chunk=queue.slice(i,i+batchSize),ready=[];
+        const prepare=async item=>{
           const p=item.p;
           if(claimed.has(p.id))throw Error('Multiple imported products match existing ID '+p.id);
           claimed.add(p.id);
           if(item.matched&&mode==='skip')return {status:'skipped'};
-          // Keep an already copied R2 image so retries don't re-upload it.
           let outcome={p,status:p.image?'linked':'missing'};
           if(copy&&item.matched?.image&&String(item.matched.image).startsWith(API+'/'))outcome={p:{...p,image:item.matched.image},status:'copied'};
-          else if(copy)outcome=await mirrorImage(p);
-          await retry(()=>api('/api/products',{method:'POST',body:JSON.stringify(outcome.p)}));
-          return {status:'saved',image:outcome.status};
-        }));
-        results.forEach((r,j)=>{
-          if(r.status==='fulfilled'){
-            if(r.value.status==='skipped')skipped++;
-            else{saved++;if(r.value.image==='copied')copied++;else if(r.value.image==='linked')linked++;else missing++}
-          }else errors.push({id:chunk[j].p.id,error:r.reason?.message||String(r.reason)});
-          processed++;
-        });
+          else if(copy)outcome=await mirrorImage(p,caps);
+          return {status:'ready',outcome};
+        };
+        for(let j=0;j<chunk.length;j+=IMPORT_CONCURRENCY){
+          const small=chunk.slice(j,j+IMPORT_CONCURRENCY);
+          const results=await Promise.allSettled(small.map(prepare));
+          results.forEach((r,k)=>{if(r.status==='rejected'){errors.push({id:small[k].p.id,error:r.reason?.message||String(r.reason)});processed++}
+            else if(r.value.status==='skipped'){skipped++;processed++}else ready.push(r.value.outcome)});
+        }
+        const success=x=>{saved++;processed++;if(x.status==='copied')copied++;else if(x.status==='linked')linked++;else missing++};
+        const failure=(x,e)=>{processed++;errors.push({id:x.p.id,error:e?.message||String(e)});};
+        if(caps.bulk&&ready.length){
+          try{const response=await retry(()=>api('/api/admin/catalog/import-batch',{method:'POST',body:JSON.stringify({products:ready.map(x=>x.p)})}));if(response.saved!==ready.length)throw Error('Batch count mismatch');ready.forEach(success)}
+          catch(e){ready.forEach(x=>failure(x,e));if(e.status===401||e.status===403)stop=true;}
+        }else if(ready.length){
+          const results=await Promise.allSettled(ready.map(x=>retry(()=>api('/api/products',{method:'POST',body:JSON.stringify(x.p)}))));
+          results.forEach((r,j)=>r.status==='fulfilled'?success(ready[j]):failure(ready[j],r.reason));
+        }
         setProgress(processed,queue.length,`${processed.toLocaleString()} / ${queue.length.toLocaleString()} processed · ${saved.toLocaleString()} saved · ${skipped.toLocaleString()} skipped · ${errors.length} errors\nImages: ${linked.toLocaleString()} linked, ${copied.toLocaleString()} copied to R2, ${missing} unavailable.`);
         if(errors.length&&errors.every(e=>/401|403|unauthorized|forbidden|token|password/i.test(e.error))&&errors.length>=3){stop=true;setText('catalogErrors','Authentication failed. Sign in again before resuming.');}
         await pause(90);
@@ -196,23 +212,40 @@
     el('factoryResetFields').classList.add('hidden');el('backupConfirmed').checked=false;el('resetPhrase').value='';el('resetPassword').value='';
     try{
       setText('factoryResetMsg','Reading current store data for the backup…');
-      const [p,s,a]=await Promise.all([api('/api/products'),api('/api/settings'),api('/api/areas')]);
-      const list=p.products||[];if(!Array.isArray(list))throw Error('Unexpected server catalog format.');
-      const data={version:1,exported_at:new Date().toISOString(),products:list,settings:s,areas:a.areas||[]};
-      downloadBackup(data);prepared={list,fingerprint:fingerprint(list)};
-      el('factoryResetFields').classList.remove('hidden');setText('factoryResetMsg',list.length.toLocaleString()+' product records backed up. Save the file before confirming. No order or R2 image files will be deleted.');
+      const caps=await capabilities(),scope=el('resetScope').value;
+      if(caps.reset){
+        const data=await api('/api/admin/backup?scope='+scope);
+        if(!Array.isArray(data.products)||!data.snapshot_id)throw Error('Invalid backup returned by server.');
+        downloadBackup(data);prepared={list:data.products,scope,backend:true,snapshot_id:data.snapshot_id,orders:data.orders?.length||0,areas:data.areas?.length||0};
+        el('factoryResetFields').classList.remove('hidden');
+        setText('factoryResetMsg',data.products.length.toLocaleString()+' products'+(scope==='full'?', '+prepared.orders+' orders, '+prepared.areas+' delivery areas and store settings':'')+' backed up. Save the file securely before confirming. R2 photos and admin password will not be removed.');
+      }else{
+        if(scope==='full')throw Error('Deploy cloudflare/worker.js to Cloudflare first. Old Worker supports products-only reset.');
+        const [p,s,a]=await Promise.all([api('/api/products'),api('/api/settings'),api('/api/areas')]);
+        const list=p.products||[];if(!Array.isArray(list))throw Error('Unexpected server catalog format.');
+        const data={version:1,exported_at:new Date().toISOString(),products:list,settings:s,areas:a.areas||[]};
+        downloadBackup(data);prepared={list,scope,backend:false,fingerprint:fingerprint(list)};
+        el('factoryResetFields').classList.remove('hidden');setText('factoryResetMsg',list.length.toLocaleString()+' product records backed up. Save the file before confirming. Orders and R2 images remain.');
+      }
     }catch(e){setText('factoryResetMsg','Backup failed; reset disabled: '+e.message)}
     finally{job=null;setBusy(false)}
   }
   function syncReset(){
-    el('runFactoryReset').disabled=Boolean(job)||!prepared||!el('backupConfirmed').checked||el('resetPhrase').value!=='RESET CATALOG'||!el('resetPassword').value;
+    el('runFactoryReset').disabled=Boolean(job)||!prepared||!el('backupConfirmed').checked||el('resetPhrase').value!==phrase()||!el('resetPassword').value;
   }
   async function resetCatalog(){
-    if(job||!prepared||!el('backupConfirmed').checked||el('resetPhrase').value!=='RESET CATALOG'||!el('resetPassword').value)return;
-    if(!confirm('Permanently delete '+prepared.list.length.toLocaleString()+' product records from the live store? The downloaded backup is required for recovery. Orders, settings, areas and R2 files stay untouched.'))return;
+    if(job||!prepared||!el('backupConfirmed').checked||el('resetPhrase').value!==phrase()||!el('resetPassword').value)return;
+    if(!confirm('Permanently reset '+(prepared.scope==='full'?'the entire store database (products, orders, delivery areas and settings)':'all '+prepared.list.length.toLocaleString()+' product records')+'? Use the saved backup to recover. R2 images and admin password remain.'))return;
     job='reset';stop=false;setBusy(true);let done=0,deleted=0,failed=[];
     try{
       const password=el('resetPassword').value;el('resetPassword').value='';
+      if(prepared.backend){
+        setText('factoryResetMsg','Resetting database… Do not close this page.');
+        const d=await api('/api/admin/reset',{method:'POST',body:JSON.stringify({scope:prepared.scope,password,confirmation:phrase(),snapshot_id:prepared.snapshot_id})});
+        const r=d.remaining||{},remaining=Number(r.products||0)+Number(r.orders||0)+Number(r.areas||0);
+        setText('factoryResetMsg',(remaining?'Reset incomplete / new records detected. ':'Reset completed. ')+r.products+' products remain'+(prepared.scope==='full'?' · '+r.orders+' orders · '+r.areas+' delivery areas':'')+'. R2 photos retained.');
+        await loadAll().catch(()=>{});return;
+      }
       const login=await api('/api/login',{method:'POST',body:JSON.stringify({password})});
       if(!login.token)throw Error('Password verification failed.');
       auth=login.token;localStorage.setItem('aytroun_admin_token',auth);
@@ -233,6 +266,33 @@
     }catch(e){setText('factoryResetMsg','Reset stopped: '+e.message)}
     finally{prepared=null;el('factoryResetFields').classList.add('hidden');el('backupConfirmed').checked=false;el('resetPhrase').value='';el('resetPassword').value='';job=null;setBusy(false)}
   }
+  const previousRestore=el('restoreBackup').onclick,previousExport=el('exportBackup').onclick;
+  el('exportBackup').onclick=async()=>{
+    if(job)return;job='backup';setBusy(true);
+    try{const caps=await capabilities();if(!caps.reset){await previousExport();return}
+      const d=await api('/api/admin/backup?scope=full');downloadBackup(d);setText('backupMsg','Full database backup downloaded (R2 files retained separately).');
+    }catch(e){setText('backupMsg',e.message)}finally{job=null;setBusy(false)}
+  };
+  el('restoreBackup').onclick=async()=>{
+    if(job)return;
+    const f=el('restoreFile').files[0];if(!f){setText('backupMsg','Choose a backup JSON file.');return}
+    job='restore';setBusy(true);
+    try{const d=JSON.parse(await f.text()),caps=await capabilities();
+      if(!caps.reset){if(Array.isArray(d.orders)&&d.orders.length)throw Error('Deploy updated Worker to restore orders.');await previousRestore();return}
+      if(!Array.isArray(d.products))throw Error('Invalid backup structure.');
+      if(!confirm('Merge this backup into the store? Matching records including orders and settings will be replaced.'))return;
+      const types={products:d.products,settings:Object.entries(d.settings||{}).map(([key,value])=>({key,value})),areas:d.areas||[],orders:d.orders||[]};
+      for(const [type,rows] of Object.entries(types)){
+        for(let i=0;i<rows.length;i+=BATCH_SIZE){
+          const r=await retry(()=>api('/api/admin/restore-batch',{method:'POST',body:JSON.stringify({type,rows:rows.slice(i,i+BATCH_SIZE)})}));
+          if(r.saved!==Math.min(BATCH_SIZE,rows.length-i))throw Error('Restore count mismatch');
+          setText('backupMsg','Restoring '+type+' '+Math.min(i+BATCH_SIZE,rows.length)+' / '+rows.length);
+        }
+      }
+      setText('backupMsg','Restore completed.');await loadAll();
+    }catch(e){setText('backupMsg','Restore stopped: '+e.message)}finally{job=null;setBusy(false)}
+  };
+  el('resetScope').addEventListener('change',()=>{prepared=null;el('factoryResetFields').classList.add('hidden');el('backupConfirmed').checked=false;el('resetPhrase').value='';el('resetPassword').value='';setText('resetPhraseLabel','Type '+phrase());el('resetPhrase').placeholder=phrase();setText('factoryResetMsg','');syncReset()});
   el('loadCatalog').onclick=loadSnapshot;el('loadCatalogFile').onclick=loadFile;el('startCatalogImport').onclick=startImport;el('cancelCatalogImport').onclick=()=>{stop=true;el('cancelCatalogImport').disabled=true};
   el('prepareFactoryReset').onclick=prepareReset;el('runFactoryReset').onclick=resetCatalog;el('cancelFactoryReset').onclick=()=>{stop=true;el('cancelFactoryReset').disabled=true};
   for(const id of ['backupConfirmed','resetPhrase','resetPassword'])el(id).addEventListener('input',syncReset);
