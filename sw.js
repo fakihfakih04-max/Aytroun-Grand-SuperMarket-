@@ -1,32 +1,35 @@
-const CACHE="aytroun-store-pwa-v5";
-const STATIC=["./","./index.html","./config.js","./manifest.webmanifest","./assets/app-icon-192.png","./assets/app-icon-512.png","./assets/store-logo.png"];
-self.addEventListener("install",event=>{
-  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(STATIC)));
-  self.skipWaiting();
-});
-self.addEventListener("activate",event=>{
-  event.waitUntil((async()=>{
-    const keys=await caches.keys();
-    await Promise.all(keys.filter(key=>key.startsWith("aytroun-store-")&&key!==CACHE).map(key=>caches.delete(key)));
-    await self.clients.claim();
+/* Storefront cache only. Never persist API responses, auth data or third-party photos. */
+const CACHE='sff-store-v2';
+const STATIC=['./','./index.html','./config.js','./manifest.webmanifest'];
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const cache=await caches.open(CACHE);
+  await Promise.allSettled(STATIC.map(path=>cache.add(path)));
+  await self.skipWaiting();
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  for(const key of await caches.keys()) if(key.startsWith('sff-store-')&&key!==CACHE) await caches.delete(key);
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch',event=>{
+  const req=event.request,url=new URL(req.url);
+  if(req.method!=='GET'||url.origin!==self.location.origin||url.pathname.includes('/api/')||url.pathname.endsWith('products.json')||url.pathname.endsWith('tawfeer-catalog.json')||req.headers.has('authorization'))return;
+  if(!['document','script','style','manifest','image'].includes(req.destination))return;
+  if(url.pathname.endsWith('admin.html')||url.pathname.endsWith('catalog-admin.js'))return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(CACHE);
+    if(req.destination==='image'){
+      const cached=await cache.match(req);
+      if(cached)return cached;
+      const live=await fetch(req);
+      if(live.ok)await cache.put(req,live.clone());
+      return live;
+    }
+    try{
+      const live=await fetch(req);
+      if(live.ok)await cache.put(req,live.clone());
+      return live;
+    }catch(e){
+      return (await cache.match(req))||(req.mode==='navigate'&&await cache.match('./index.html'))||Response.error();
+    }
   })());
-});
-self.addEventListener("fetch",event=>{
-  const request=event.request;
-  if(request.method!=="GET") return;
-  const url=new URL(request.url);
-  // Never cache API/backend data: each device must read the latest shared D1 data.
-  if(url.origin!==self.location.origin || url.pathname.includes("/api/") || url.pathname.endsWith("products.json")) return;
-  if(request.mode==="navigate"){
-    event.respondWith(fetch(request).then(response=>{
-      const copy=response.clone();
-      caches.open(CACHE).then(cache=>cache.put(request,copy));
-      return response;
-    }).catch(()=>caches.match(request).then(cached=>cached||caches.match("./index.html"))));
-    return;
-  }
-  event.respondWith(caches.match(request).then(cached=>cached||fetch(request).then(response=>{
-    if(response.ok){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(request,copy));}
-    return response;
-  })));
 });
