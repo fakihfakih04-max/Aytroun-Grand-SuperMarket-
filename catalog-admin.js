@@ -11,6 +11,7 @@
   async function capabilities(){try{return await api('/api/admin/session')}catch(e){if(e.status===404)return {bulk:false,reset:false,mirror:false};throw e}}
   const phrase=()=>el('resetScope').value==='full'?'RESET STORE':'RESET CATALOG';
   let catalog=[], catalogDate='', catalogSource='', job=null, stop=false, prepared=null;
+  window.aytrounAdminBusy=()=>Boolean(job);
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const trim=v=>String(v??'').trim();
   function number(v) {
