@@ -174,7 +174,7 @@ body{background:#fff;padding-bottom:calc(78px + env(safe-area-inset-bottom,0px))
 <div class="admin-bar"><button id="backToStore" class="btn gold" type="button">← Back to Store</button><strong id="adminViewTitle" role="status">Administration</strong></div>
 <iframe id="adminFrame" src="about:blank" title="Store administration"></iframe>
 </dialog>
-<script src="config.js?v=9"></script><script src="brand-filter.js?v=18"></script><script>
+<script src="config.js?v=9"></script><script src="brand-filter.js?v=19"></script><script>
 const CFG=window.SFF_CONFIG||{};
 const APP_NAME='Aytroun Grand SuperMarket',APP_LOGO='assets/aytroun-white-icon-512.png';
 const legacyName=v=>!String(v||'').trim()||['aytroun grand supermarket','aytroun auto market','عيترون auto market','sff customer store','sff store','تعاونية عيترون الكبرى'].includes(String(v||'').trim().toLowerCase());
@@ -311,7 +311,7 @@ window.addEventListener('appinstalled',()=>{installPrompt=null;installButton.hid
 const adminDialog=document.getElementById('adminDialog'),adminFrame=document.getElementById('adminFrame'),adminLogin=document.getElementById('adminLogin');
 adminLogin.onclick=()=>{
   if(adminDialog.open)return;
-  document.getElementById('adminViewTitle').textContent=isArabic()?'الإدارة':'Administration';adminFrame.src='./admin.html?v=18&embedded=1';
+  document.getElementById('adminViewTitle').textContent=isArabic()?'الإدارة':'Administration';adminFrame.src='./admin.html?v=19&embedded=1';
   adminDialog.showModal();
   document.body.style.overflow='hidden';
 };
