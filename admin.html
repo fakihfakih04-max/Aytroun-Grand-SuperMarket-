@@ -27,7 +27,7 @@
 </section>
 </div>
 <div id="backup" class="tab"><section class="panel"><h2>Backup & Restore</h2><p>Export or restore store products, settings, delivery areas and orders (updated Worker required). Images stored in Cloudflare R2 remain stored separately; this backup includes their image URLs.</p><button id="exportBackup">Download Backup</button><label class="field">Restore backup JSON<input id="restoreFile" type="file" accept="application/json"></label><button id="restoreBackup">Restore Backup</button><div class="msg" id="backupMsg"></div></section><section class="panel danger-panel"><h2>Factory Reset</h2><p>Choose what to reset before importing a new catalog. Download a recoverable backup first.</p><p class="catalog-warning">Catalog only preserves orders and store settings. Full store deletes products, orders and delivery areas and restores default settings. R2 image files and admin password are retained. Stop other store activity before resetting.</p><label class="field">Reset scope<select id="resetScope"><option value="catalog">Products only (recommended before import)</option><option value="full">Full store — products, orders, delivery areas, settings</option></select></label><div class="row"><button id="prepareFactoryReset" class="secondary">Prepare backup before reset</button></div><div id="factoryResetFields" class="hidden reset-confirm"><label class="form-check"><input id="backupConfirmed" type="checkbox"> I have saved the full backup file securely.</label><label class="field"><span id="resetPhraseLabel">Type RESET CATALOG</span><input id="resetPhrase" autocomplete="off" placeholder="RESET CATALOG"></label><label class="field">Confirm admin password<input id="resetPassword" type="password" autocomplete="current-password"></label><button id="runFactoryReset" class="danger" disabled>Factory Reset</button><button id="cancelFactoryReset" class="secondary" disabled>Stop after current batch</button></div><div id="factoryResetMsg" class="job-status" role="status"></div></section></div>
-</section></main><script src="config.js?v=9"></script><script src="brand-filter.js?v=19"></script><script>
+</section></main><script src="config.js?v=9"></script><script src="brand-filter.js?v=20"></script><script>
 const API=(window.SFF_CONFIG?.API_URL||'').replace(/\/$/,''),$=id=>document.getElementById(id);let auth='',products=[],settings={},areas=[],orders=[],editingImage='',adminProductPage=1;const ADMIN_PRODUCT_PAGE_SIZE=60;
 // Availability is opt-in. Missing entries are intentionally NOT available.
 // Only one small settings value is written per product, never the product record.
@@ -114,7 +114,7 @@ function loadAdminCatalogPhotos(){
 }
 function adminProductPhoto(p){
  const stored=AytrounPhotos.stored(p,settings);
- if(Object.prototype.hasOwnProperty.call(settings,AytrounPhotos.key(p.id)))return AytrounPhotos.url(stored,API);
+ if(AytrounPhotos.hasOverride(p.id,settings))return AytrounPhotos.url(stored,API);
  if(stored==='__NO_IMAGE__')return '';
  if(stored.startsWith('/media/')||stored.includes('/media/')||stored.startsWith('data:image/'))return AytrounPhotos.url(stored,API);
  return adminCatalogPhotos.get(String(p.id))||adminCatalogPhotos.get(String(p.code))||stored;
@@ -180,37 +180,62 @@ $('saveBrandOnly').onclick=async()=>{
  try{await api('/api/settings',{method:'PUT',body:JSON.stringify({[k]:value})});const saved=await api('/api/settings');if(!Object.prototype.hasOwnProperty.call(saved,k)||String(saved[k])!==value)throw Error('Server did not confirm the brand.');AytrounBrands.copyOverrides(settings,saved);brandEdited=false;refreshBrandSuggestions();renderProducts();msg('productMsg','Brand saved successfully.')}catch(e){msg('productMsg',e.message||'Unable to save brand.')}finally{brandBusy=false;$('saveBrandOnly').disabled=false;$('saveProduct').disabled=false;$('saveImageOnly').disabled=false;}
 };
 
-// Upload product images to the existing R2 endpoint. If an older deployment
-// lacks R2, report the failure instead of silently degrading product photos.
+// Encode product photos locally, without R2. Never shrink to thumbnail size.
 async function uploadProductPhoto(file){
- if(!file||!/^image\/(png|jpeg|webp|gif|avif|bmp|heic|heif|x-icon)$/i.test(file.type))throw Error('Choose a valid PNG, JPEG or other supported image');
- if(file.size>12*1024*1024)throw Error('Choose an image smaller than 12 MB');
- try{
-  const form=new FormData();form.append('file',file);
-  const up=await api('/api/upload',{method:'POST',body:form});
-  const u=new URL(up.url,API+'/');
-  if(u.origin!==new URL(API).origin||!u.pathname.startsWith('/media/'))throw Error('The server did not return a valid photo URL');
-  const response=await fetch(u.href,{cache:'no-store'});
-  if(!response.ok||!String(response.headers.get('content-type')||'').startsWith('image/'))throw Error('Uploaded photo could not be verified');
-  return u.href;
- }catch(e){
-  if(e.status===401||e.status===403)throw e;
-  throw Error("HD image upload failed. Existing image was kept. Check Cloudflare R2 /api/upload and try again. " + (e.message||""));
- }
+ if(!file||!file.type.startsWith('image/'))throw Error('Choose a valid image');
+ if(file.size>20*1024*1024)throw Error('Choose an image smaller than 20 MB');
+ const url=URL.createObjectURL(file);try{
+  const img=new Image();img.src=url;await img.decode();
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+  for(const size of [1024,900,800,720,640]){
+   const scale=Math.min(1,size/Math.max(img.naturalWidth,img.naturalHeight));
+   canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,canvas.width,canvas.height);
+   for(const quality of [.88,.80,.72,.64]){
+    const result=canvas.toDataURL('image/webp',quality);
+    if(/^data:image\/(webp|jpeg|png);base64,/.test(result)&&result.length<=168000)return result;
+   }
+  }
+  throw Error('This photo is too large to save clearly. Choose a simpler product photo.');
+ }finally{URL.revokeObjectURL(url)}
 }
 function lockPhoto(on){
  photoBusy=on;
  for(const id of ['saveProduct','saveImageOnly','saveBrandOnly','removePhoto','clearProduct','pimage','pid','pname','pcat','pcode','pbarcode','pcurrency','ppc','ppac','ppacq','pbox','pboxq','pbrand','saleUnit'])$(id).disabled=on;
 }
 async function persistPhoto(id,value,extra={}){
- const k=AytrounPhotos.key(id),changes={...extra,[k]:value};
- await api('/api/settings',{method:'PUT',body:JSON.stringify(changes)});
+ const k=AytrounPhotos.key(id),mk=AytrounPhotos.manifestKey(id);
+ const prev=AytrounPhotos.manifest(id,settings);
+ const put=async changes=>api('/api/settings',{method:'PUT',body:JSON.stringify(changes)});
+ let expectedManifest='';
+ if(/^data:image\//.test(value)&&value.length>7000){
+  const token=crypto.randomUUID(),chunks=value.match(/[\s\S]{1,7000}/g);
+  if(!chunks||chunks.length>24)throw Error('Image too large');
+  const parts=Object.fromEntries(chunks.map((v,i)=>[AytrounPhotos.partKey(id,token,i),v]));
+  const entries=Object.entries(parts);
+  for(let i=0;i<entries.length;i+=6){
+   msg('productMsg','Saving HD photo… '+Math.min(i+6,entries.length)+' / '+entries.length);
+   await put(Object.fromEntries(entries.slice(i,i+6)));
+  }
+  const check=await api('/api/settings');
+  if(entries.some(([key,v])=>String(check[key]??'')!==v))throw Error('Server did not save all HD photo parts. Previous photo kept.');
+  expectedManifest=JSON.stringify({token,count:chunks.length,length:value.length});
+  await put({...extra,[mk]:expectedManifest});
+ }else{
+  await put({...extra,[k]:value,[mk]:''});
+ }
  const confirmed=await api('/api/settings');
- if(!Object.prototype.hasOwnProperty.call(confirmed,k)||String(confirmed[k])!==value)throw Error('Photo was not confirmed by the server. Try again.');
+ if(String(confirmed[mk]??'')!==expectedManifest||AytrounPhotos.stored({id,image:''},confirmed)!==value)throw Error('Photo was not confirmed by the server. Refresh before retrying.');
  AytrounPhotos.copyOverrides(settings,confirmed);
  AytrounBrands.copyOverrides(settings,confirmed);
- for(const k of Object.keys(extra))if(String(confirmed[k])!==String(extra[k]))throw Error('Photo saved, but another setting was not confirmed. Please refresh.');
+ for(const key of Object.keys(extra))if(String(confirmed[key])!==String(extra[key]))throw Error('Photo saved, but another setting was not confirmed. Please refresh.');
  Object.assign(settings,extra);
+ // Clear superseded chunks only after a successful publication. Cleanup failure
+ // does not invalidate a verified save.
+ if(prev&&prev.token!==AytrounPhotos.manifest(id,confirmed)?.token){
+  const obsolete=Array.from({length:prev.count},(_,i)=>AytrounPhotos.partKey(id,prev.token,i));
+  try{for(let i=0;i<obsolete.length;i+=6)await put(Object.fromEntries(obsolete.slice(i,i+6).map(key=>[key,''])));for(const key of obsolete)settings[key]=''}catch(e){console.warn('Old photo cleanup deferred',e)}
+ }
 }
 async function selectedPhoto(){
  const file=$('pimage').files[0];
@@ -237,7 +262,7 @@ $('saveProduct').onclick=async()=>{
  lockPhoto(true);msg('productMsg','Saving product…');
  try{
   const value=changedPhoto?await selectedPhoto():editingImage;
-  const b={id,name,category:$('pcat').value,code:$('pcode').value,barcode:$('pbarcode').value,currency:$('pcurrency').value,image:changedPhoto?value:(existing?.image||value),pc:num('ppc'),pac:num('ppac'),pac_qty:num('ppacq'),box:num('pbox'),box_qty:num('pboxq')};
+  const b={id,name,category:$('pcat').value,code:$('pcode').value,barcode:$('pbarcode').value,currency:$('pcurrency').value,image:changedPhoto?(value.startsWith('data:image/')?(existing?.image||''):value):(existing?.image||''),pc:num('ppc'),pac:num('ppac'),pac_qty:num('ppacq'),box:num('pbox'),box_qty:num('pboxq')};
   await api('/api/products',{method:'POST',body:JSON.stringify(b)});
   const changes={['sale_unit:'+id]:$('saleUnit').value};
   if(changedBrand)changes[AytrounBrands.settingKey(id)]=AytrounBrands.clean($('pbrand').value);

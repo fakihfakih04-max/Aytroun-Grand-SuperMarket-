@@ -54,20 +54,30 @@ function copyOverrides(target,source){
 root.AytrounBrands={clean,infer,label,key,groups,settingKey,copyOverrides};
 })(typeof globalThis!=='undefined'?globalThis:window);
 
-// Manual product photo overrides use existing server settings; /media URLs
-// remain short and the original catalog records/availability stay intact.
+// Product photo overrides: backward-compatible URLs and verified HD chunks.
 (function(root){
  'use strict';
- const PREFIX='aytroun_photo_v1:';
+ const PREFIX='aytroun_photo_v1:', HD='aytroun_photo_hd_v1:', PART='aytroun_photo_part_v1:';
  const key=id=>PREFIX+String(id);
- const stored=(p,settings={})=>Object.prototype.hasOwnProperty.call(settings,key(p.id))
-  ?String(settings[key(p.id)]??''):String(p.image||'');
+ const manifestKey=id=>HD+String(id);
+ const partKey=(id,token,n)=>PART+encodeURIComponent(String(id))+':'+token+':'+n;
+ function manifest(id,settings){
+  try{const m=JSON.parse(settings[manifestKey(id)]||'null');return m&&/^[a-z0-9-]{8,64}$/i.test(m.token)&&Number.isInteger(m.count)&&m.count>0&&m.count<=32&&Number.isInteger(m.length)&&m.length>0&&m.length<=180000?m:null}catch{return null}
+ }
+ function hdImage(id,settings){
+  const m=manifest(id,settings);if(!m)return '';
+  const pieces=[];for(let i=0;i<m.count;i++){const v=settings[partKey(id,m.token,i)];if(typeof v!=='string'||!v||v.length>7000)return '';pieces.push(v)}
+  const v=pieces.join('');return v.length===m.length&&/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v)?v:'';
+ }
+ const hasOverride=(id,s)=>!!hdImage(id,s)||Object.prototype.hasOwnProperty.call(s,key(id));
+ const stored=(p,s={})=>hdImage(p.id,s)||(Object.prototype.hasOwnProperty.call(s,key(p.id))?String(s[key(p.id)]??''):String(p.image||''));
  const url=(v,api)=>v==='__NO_IMAGE__'?'':v.startsWith('/media/')?String(api||'').replace(/\/$/,'')+v:v;
+ const match=k=>k.startsWith(PREFIX)||k.startsWith(HD)||k.startsWith(PART);
  function copyOverrides(target,source){
   let changed=false;
-  for(const k of Object.keys(target))if(k.startsWith(PREFIX)&&!Object.prototype.hasOwnProperty.call(source,k)){delete target[k];changed=true}
-  for(const k of Object.keys(source))if(k.startsWith(PREFIX)&&target[k]!==source[k]){target[k]=source[k];changed=true}
+  for(const k of Object.keys(target))if(match(k)&&!Object.prototype.hasOwnProperty.call(source,k)){delete target[k];changed=true}
+  for(const k of Object.keys(source))if(match(k)&&target[k]!==source[k]){target[k]=source[k];changed=true}
   return changed;
  }
- root.AytrounPhotos={key,stored,url,copyOverrides};
+ root.AytrounPhotos={key,manifestKey,partKey,manifest,hdImage,hasOverride,stored,url,copyOverrides};
 })(typeof globalThis!=='undefined'?globalThis:window);
