@@ -174,7 +174,7 @@ body{background:#fff;padding-bottom:calc(78px + env(safe-area-inset-bottom,0px))
 <div class="admin-bar"><button id="backToStore" class="btn gold" type="button">← Back to Store</button><strong id="adminViewTitle" role="status">Administration</strong></div>
 <iframe id="adminFrame" src="about:blank" title="Store administration"></iframe>
 </dialog>
-<script src="config.js?v=9"></script><script src="brand-filter.js?v=17"></script><script>
+<script src="config.js?v=9"></script><script src="brand-filter.js?v=18"></script><script>
 const CFG=window.SFF_CONFIG||{};
 const APP_NAME='Aytroun Grand SuperMarket',APP_LOGO='assets/aytroun-white-icon-512.png';
 const legacyName=v=>!String(v||'').trim()||['aytroun grand supermarket','aytroun auto market','عيترون auto market','sff customer store','sff store','تعاونية عيترون الكبرى'].includes(String(v||'').trim().toLowerCase());
@@ -220,7 +220,8 @@ async function refreshAvailability(){
   const changed=products.some(p=>isProductAvailable(p,storeSettings)!==isProductAvailable(p,current));
   copyAvailability(storeSettings,current);
   const brandsChanged=AytrounBrands.copyOverrides(storeSettings,current);
-  if(changed||brandsChanged){renderCategoryGrid();draw()}
+  const photosChanged=AytrounPhotos.copyOverrides(storeSettings,current);
+  if(changed||brandsChanged||photosChanged){renderCategoryGrid();draw()}
   return removeUnavailableFromCart();
  })();
  try{return await availabilityRefreshJob}finally{availabilityRefreshJob=null}
@@ -257,7 +258,7 @@ async function load(refresh=false){let catalogLoaded=false;try{if(CFG.API_URL&&!
 let catalogPhotoMap=new Map();
 async function loadCatalogPhotos(){try{const r=await fetch('./data/tawfeer-catalog.json',{cache:'force-cache'});if(!r.ok)return;const d=await r.json();for(const p of d.products||[]){if(p.image){for(const k of [p.id,p.code])if(k)catalogPhotoMap.set(String(k),p.image);}}}catch(e){console.warn('Catalog photo fallback unavailable',e)}}
 function catalogPhoto(p){return catalogPhotoMap.get(String(p.id))||catalogPhotoMap.get(String(p.code))||'';}
-function productPhoto(p){const original=catalogPhoto(p);const stored=String(p.image||'');if(stored==="__NO_IMAGE__")return "";if(stored.includes("/media/")&&!stored.startsWith("/media/"))return stored;if(stored.startsWith("/media/"))return CFG.API_URL+stored;if(stored.startsWith("data:image/"))return stored;return original|| (stored.startsWith('/media/')?CFG.API_URL+stored:stored);}
+function productPhoto(p){const original=catalogPhoto(p);const stored=AytrounPhotos.stored(p,storeSettings);if(Object.prototype.hasOwnProperty.call(storeSettings,AytrounPhotos.key(p.id)))return AytrounPhotos.url(stored,CFG.API_URL);if(stored==="__NO_IMAGE__")return "";if(stored.includes("/media/")&&!stored.startsWith("/media/"))return stored;if(stored.startsWith("/media/"))return CFG.API_URL+stored;if(stored.startsWith("data:image/"))return stored;return original|| (stored.startsWith('/media/')?CFG.API_URL+stored:stored);}
 // Only brands belonging to available products in the selected category appear.
 function categoryBrandProducts(cat){return products.filter(p=>canDisplay(p)&&(!cat||String(p.category||'').trim()===cat))}
 function renderBrandChoices(cat,rows){
@@ -310,7 +311,7 @@ window.addEventListener('appinstalled',()=>{installPrompt=null;installButton.hid
 const adminDialog=document.getElementById('adminDialog'),adminFrame=document.getElementById('adminFrame'),adminLogin=document.getElementById('adminLogin');
 adminLogin.onclick=()=>{
   if(adminDialog.open)return;
-  document.getElementById('adminViewTitle').textContent=isArabic()?'الإدارة':'Administration';adminFrame.src='./admin.html?v=17&embedded=1';
+  document.getElementById('adminViewTitle').textContent=isArabic()?'الإدارة':'Administration';adminFrame.src='./admin.html?v=18&embedded=1';
   adminDialog.showModal();
   document.body.style.overflow='hidden';
 };

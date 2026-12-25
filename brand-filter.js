@@ -53,3 +53,21 @@ function copyOverrides(target,source){
 }
 root.AytrounBrands={clean,infer,label,key,groups,settingKey,copyOverrides};
 })(typeof globalThis!=='undefined'?globalThis:window);
+
+// Manual product photo overrides use existing server settings; /media URLs
+// remain short and the original catalog records/availability stay intact.
+(function(root){
+ 'use strict';
+ const PREFIX='aytroun_photo_v1:';
+ const key=id=>PREFIX+String(id);
+ const stored=(p,settings={})=>Object.prototype.hasOwnProperty.call(settings,key(p.id))
+  ?String(settings[key(p.id)]??''):String(p.image||'');
+ const url=(v,api)=>v==='__NO_IMAGE__'?'':v.startsWith('/media/')?String(api||'').replace(/\/$/,'')+v:v;
+ function copyOverrides(target,source){
+  let changed=false;
+  for(const k of Object.keys(target))if(k.startsWith(PREFIX)&&!Object.prototype.hasOwnProperty.call(source,k)){delete target[k];changed=true}
+  for(const k of Object.keys(source))if(k.startsWith(PREFIX)&&target[k]!==source[k]){target[k]=source[k];changed=true}
+  return changed;
+ }
+ root.AytrounPhotos={key,stored,url,copyOverrides};
+})(typeof globalThis!=='undefined'?globalThis:window);
